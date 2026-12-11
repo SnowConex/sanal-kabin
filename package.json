@@ -1,0 +1,7 @@
+{
+  "name": "sanal-kabin",
+  "private": true,
+  "scripts": {
+    "build": "npm --prefix frontend run build"
+  }
+}
