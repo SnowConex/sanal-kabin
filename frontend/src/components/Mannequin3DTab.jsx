@@ -156,6 +156,44 @@ function buildContouredPants(scene) {
   return { group: pantsGroup, mat: pantsMat };
 }
 
+// Tapered LatheGeometry long-sleeve extensions (tuck at x=±0.19 out to wrist x=±0.61)
+function buildLongSleeves(scene, radiusScale = 1.0) {
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.68,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+  const profile = [
+    [0.056 * radiusScale, 0.0],
+    [0.054 * radiusScale, 0.10],
+    [0.050 * radiusScale, 0.21],
+    [0.044 * radiusScale, 0.32],
+    [0.038 * radiusScale, 0.40],
+    [0.041 * radiusScale, 0.42],
+  ];
+  const sleeveGeom = createLathe(profile, 32);
+  const group = new THREE.Group();
+
+  // Left arm (-0.19 -> -0.61)
+  const leftSleeve = new THREE.Mesh(sleeveGeom, mat);
+  leftSleeve.rotation.z = Math.PI / 2;
+  leftSleeve.position.set(-0.19, 1.352, -0.014);
+  leftSleeve.castShadow = true;
+  group.add(leftSleeve);
+
+  // Right arm (+0.19 -> +0.61)
+  const rightSleeve = new THREE.Mesh(sleeveGeom, mat);
+  rightSleeve.rotation.z = -Math.PI / 2;
+  rightSleeve.position.set(0.19, 1.352, -0.014);
+  rightSleeve.castShadow = true;
+  group.add(rightSleeve);
+
+  group.visible = false;
+  scene.add(group);
+  return { group, mat };
+}
+
 function cloneLookGarment(lookMesh, clipPlane, scaleVec, polygonOffsetFactor) {
   const clone = lookMesh.clone();
   if (lookMesh.isSkinnedMesh && lookMesh.skeleton) {
@@ -211,6 +249,8 @@ export default function Mannequin3DTab({
     originalsByMesh: {},
     shirtClone: null,
     coatClone: null,
+    shirtSleeves: null,
+    coatSleeves: null,
     pantsOverlay: null,
     customTextures: new Set(),
   });
@@ -220,6 +260,7 @@ export default function Mannequin3DTab({
   const [autoRotate, setAutoRotate] = useState(true);
 
   const [activeCategory, setActiveCategory] = useState('shirt');
+  const [shirtSleeveMode, setShirtSleeveMode] = useState('short'); // 'short' | 'long'
   const [slots, setSlots] = useState(INITIAL_SLOTS);
   const [uvRepeat, setUvRepeat] = useState(1);
   const [texRotation, setTexRotation] = useState(0);
@@ -230,10 +271,25 @@ export default function Mannequin3DTab({
   const [comboSavedToast, setComboSavedToast] = useState(false);
 
   // Sync 3D visibility & base under-layer material cleanly after React commits `slots`
-  const syncVisibilityToScene = useCallback((nextSlots) => {
-    const { meshesByName, originalsByMesh, shirtClone, coatClone, pantsOverlay } = sceneRefs.current;
+  const syncVisibilityToScene = useCallback((nextSlots, sleeveMode = 'short') => {
+    const {
+      meshesByName,
+      originalsByMesh,
+      shirtClone,
+      coatClone,
+      shirtSleeves,
+      coatSleeves,
+      pantsOverlay,
+    } = sceneRefs.current;
     if (shirtClone) shirtClone.visible = nextSlots.shirt.active;
     if (coatClone) coatClone.visible = nextSlots.coat.active;
+    if (shirtSleeves) {
+      shirtSleeves.group.visible =
+        nextSlots.shirt.active && sleeveMode === 'long' && !nextSlots.coat.active;
+    }
+    if (coatSleeves) {
+      coatSleeves.group.visible = nextSlots.coat.active;
+    }
     if (pantsOverlay) pantsOverlay.group.visible = nextSlots.pants.active;
 
     const lookMesh = meshesByName.avaturn_look_0;
@@ -267,16 +323,30 @@ export default function Mannequin3DTab({
   const applyToSlot = useCallback(
     async (category, { textureUrl, color = '#ffffff', itemId = null, label = '' }) => {
       const cat = normalizeCategory(category);
-      const { meshesByName, originalsByMesh, shirtClone, coatClone, pantsOverlay, customTextures } =
-        sceneRefs.current;
+      const {
+        meshesByName,
+        originalsByMesh,
+        shirtClone,
+        coatClone,
+        shirtSleeves,
+        coatSleeves,
+        pantsOverlay,
+        customTextures,
+      } = sceneRefs.current;
 
       const isProceduralPants = cat === 'pants';
       let targetMats = [];
-      if (cat === 'shirt') targetMats = getMaterialList(shirtClone);
-      else if (cat === 'coat') targetMats = getMaterialList(coatClone);
-      else if (cat === 'pants') targetMats = pantsOverlay ? [pantsOverlay.mat] : [];
-      else if (cat === 'shoes') targetMats = getMaterialList(meshesByName.avaturn_shoes_0);
-      else if (cat === 'dress') targetMats = getMaterialList(meshesByName.avaturn_look_0);
+      if (cat === 'shirt') {
+        targetMats = [...getMaterialList(shirtClone), ...(shirtSleeves ? [shirtSleeves.mat] : [])];
+      } else if (cat === 'coat') {
+        targetMats = [...getMaterialList(coatClone), ...(coatSleeves ? [coatSleeves.mat] : [])];
+      } else if (cat === 'pants') {
+        targetMats = pantsOverlay ? [pantsOverlay.mat] : [];
+      } else if (cat === 'shoes') {
+        targetMats = getMaterialList(meshesByName.avaturn_shoes_0);
+      } else if (cat === 'dress') {
+        targetMats = getMaterialList(meshesByName.avaturn_look_0);
+      }
 
       if (textureUrl && targetMats.length > 0) {
         const finalUrl = smartCrop ? await centerCropImage(textureUrl, 0.65) : textureUrl;
@@ -515,12 +585,16 @@ export default function Mannequin3DTab({
     scene.add(podiumGroup);
 
     const pantsOverlay = buildContouredPants(scene);
+    const shirtSleeves = buildLongSleeves(scene, 1.0);
+    const coatSleeves = buildLongSleeves(scene, 1.08);
 
     sceneRefs.current.scene = scene;
     sceneRefs.current.renderer = renderer;
     sceneRefs.current.camera = camera;
     sceneRefs.current.controls = controls;
     sceneRefs.current.pantsOverlay = pantsOverlay;
+    sceneRefs.current.shirtSleeves = shirtSleeves;
+    sceneRefs.current.coatSleeves = coatSleeves;
 
     loadGLBModel(DEFAULT_MODEL_URL);
 
@@ -569,10 +643,20 @@ export default function Mannequin3DTab({
 
   // Live update UV repeat & rotation when controls change
   useEffect(() => {
-    const { meshesByName, shirtClone, coatClone, pantsOverlay, customTextures } = sceneRefs.current;
+    const {
+      meshesByName,
+      shirtClone,
+      coatClone,
+      shirtSleeves,
+      coatSleeves,
+      pantsOverlay,
+      customTextures,
+    } = sceneRefs.current;
     const mats = [
       ...getMaterialList(shirtClone),
       ...getMaterialList(coatClone),
+      ...(shirtSleeves ? [shirtSleeves.mat] : []),
+      ...(coatSleeves ? [coatSleeves.mat] : []),
       ...(pantsOverlay ? [pantsOverlay.mat] : []),
       ...getMaterialList(meshesByName.avaturn_look_0),
       ...getMaterialList(meshesByName.avaturn_shoes_0),
@@ -590,9 +674,9 @@ export default function Mannequin3DTab({
   // Ensure visibility & base under-layer material always stay synced after React commits `slots`
   useEffect(() => {
     if (!loadingModel) {
-      syncVisibilityToScene(slots);
+      syncVisibilityToScene(slots, shirtSleeveMode);
     }
-  }, [slots, loadingModel, syncVisibilityToScene]);
+  }, [slots, shirtSleeveMode, loadingModel, syncVisibilityToScene]);
 
   // Apply pending item from Gardırop tab
   useEffect(() => {
@@ -703,7 +787,9 @@ export default function Mannequin3DTab({
       }
     } else if (cat === 'shirt' || cat === 'coat') {
       const clone = cat === 'shirt' ? shirtClone : coatClone;
-      getMaterialList(clone).forEach((m) => {
+      const sleeveObj =
+        cat === 'shirt' ? sceneRefs.current.shirtSleeves : sceneRefs.current.coatSleeves;
+      [...getMaterialList(clone), ...(sleeveObj ? [sleeveObj.mat] : [])].forEach((m) => {
         m.map = null;
         m.color.set('#ffffff');
         m.needsUpdate = true;
@@ -888,6 +974,29 @@ export default function Mannequin3DTab({
             ))}
           </div>
         </div>
+
+        {/* Kısa Kol / Uzun Kol toggle for Tişört / Gömlek */}
+        {activeCategory === 'shirt' && (
+          <div>
+            <span className="section-label">Kol Boyu</span>
+            <div className="segmented-control" style={{ gridTemplateColumns: '1fr 1fr' }}>
+              <button
+                type="button"
+                className={`segment-btn ${shirtSleeveMode === 'short' ? 'active' : ''}`}
+                onClick={() => setShirtSleeveMode('short')}
+              >
+                Kısa Kol
+              </button>
+              <button
+                type="button"
+                className={`segment-btn ${shirtSleeveMode === 'long' ? 'active' : ''}`}
+                onClick={() => setShirtSleeveMode('long')}
+              >
+                Uzun Kol
+              </button>
+            </div>
+          </div>
+        )}
 
         <input
           ref={textureInputRef}
