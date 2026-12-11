@@ -105,7 +105,7 @@ function centerCropImage(imageUrl, cropRatio = 0.65) {
 
 // Build 3 aligned procedural overlay garment groups for normalized T-pose model.glb (1.72m, feet y=0)
 function buildOverlayGarments(scene) {
-  // 1. Shirt (Tişört / Gömlek): torso + T-pose short/three-quarter sleeves
+  // 1. Shirt (Tişört / Gömlek): torso (y=1.00..1.42) with chest Z-clearance + slim capped sleeves
   const shirtMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.68,
@@ -115,32 +115,34 @@ function buildOverlayGarments(scene) {
   const shirtGroup = new THREE.Group();
   const shirtTorso = new THREE.Mesh(
     createLathe([
-      [0.132, 1.01],
-      [0.122, 1.10],
-      [0.145, 1.22],
-      [0.162, 1.31],
-      [0.150, 1.39],
-      [0.078, 1.43],
+      [0.140, 1.00],
+      [0.142, 1.12],
+      [0.155, 1.24],
+      [0.162, 1.32],
+      [0.155, 1.39],
+      [0.082, 1.42],
     ]),
     shirtMat
   );
+  shirtTorso.scale.set(1, 1, 0.88);
+  shirtTorso.position.set(0, 0, 0.015);
   shirtTorso.castShadow = true;
   shirtGroup.add(shirtTorso);
 
   [-1, 1].forEach((side) => {
     const sleeve = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.052, 0.044, 0.24, 24),
+      new THREE.CylinderGeometry(0.064, 0.056, 0.20, 24, 1, false),
       shirtMat
     );
     sleeve.rotation.z = Math.PI / 2;
-    sleeve.position.set(side * 0.27, 1.355, 0.0);
+    sleeve.position.set(side * 0.22, 1.355, -0.005);
     sleeve.castShadow = true;
     shirtGroup.add(sleeve);
   });
   shirtGroup.visible = false;
   scene.add(shirtGroup);
 
-  // 2. Coat (Kaban / Mont): wider/longer outer-coat + full sleeves + collar
+  // 2. Coat (Kaban / Mont): outer-coat with chest Z-clearance + slimmer full sleeves + collar
   const coatMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.72,
@@ -151,37 +153,39 @@ function buildOverlayGarments(scene) {
   const coatTorso = new THREE.Mesh(
     createLathe([
       [0.205, 0.78],
-      [0.185, 0.92],
-      [0.165, 1.08],
-      [0.178, 1.24],
-      [0.182, 1.36],
-      [0.168, 1.42],
-      [0.092, 1.45],
+      [0.188, 0.92],
+      [0.172, 1.08],
+      [0.186, 1.24],
+      [0.190, 1.36],
+      [0.175, 1.42],
+      [0.098, 1.44],
     ]),
     coatMat
   );
+  coatTorso.scale.set(1, 1, 0.92);
+  coatTorso.position.set(0, 0, 0.018);
   coatTorso.castShadow = true;
   coatGroup.add(coatTorso);
 
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.018, 12, 28), coatMat);
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.018, 12, 28), coatMat);
   collar.rotation.x = Math.PI / 2;
-  collar.position.set(0, 1.445, 0.005);
+  collar.position.set(0, 1.442, 0.012);
   coatGroup.add(collar);
 
   [-1, 1].forEach((side) => {
     const sleeve = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.062, 0.048, 0.44, 24),
+      new THREE.CylinderGeometry(0.070, 0.054, 0.42, 24, 1, false),
       coatMat
     );
     sleeve.rotation.z = Math.PI / 2;
-    sleeve.position.set(side * 0.36, 1.355, 0.0);
+    sleeve.position.set(side * 0.33, 1.355, -0.005);
     sleeve.castShadow = true;
     coatGroup.add(sleeve);
   });
   coatGroup.visible = false;
   scene.add(coatGroup);
 
-  // 3. Pants (Pantolon / Eşofman): hip/waistband + two tapered legs (y ~ 0.09 to 1.04)
+  // 3. Pants (Pantolon / Eşofman): pelvis/hips (y=0.86..1.05) + seamless legs (y=0.09..0.90)
   const pantsMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.75,
@@ -191,22 +195,24 @@ function buildOverlayGarments(scene) {
   const pantsGroup = new THREE.Group();
   const waistPelvis = new THREE.Mesh(
     createLathe([
-      [0.155, 0.84],
-      [0.168, 0.92],
-      [0.150, 0.99],
-      [0.128, 1.04],
+      [0.162, 0.86],
+      [0.172, 0.93],
+      [0.155, 1.00],
+      [0.136, 1.05],
     ]),
     pantsMat
   );
+  waistPelvis.scale.set(1, 1, 0.88);
+  waistPelvis.position.set(0, 0, 0.01);
   waistPelvis.castShadow = true;
   pantsGroup.add(waistPelvis);
 
   [-1, 1].forEach((side) => {
     const leg = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.084, 0.056, 0.78, 24),
+      new THREE.CylinderGeometry(0.084, 0.056, 0.81, 24),
       pantsMat
     );
-    leg.position.set(side * 0.088, 0.48, 0.0);
+    leg.position.set(side * 0.088, 0.495, 0.0);
     leg.castShadow = true;
     pantsGroup.add(leg);
   });
@@ -260,7 +266,7 @@ export default function Mannequin3DTab({
 
   // Sync 3D visibility of GLB meshes & procedural overlays whenever `slots` changes
   const syncVisibilityToScene = useCallback((nextSlots) => {
-    const { meshesByName, overlays } = sceneRefs.current;
+    const { meshesByName, originalsByMesh, overlays } = sceneRefs.current;
     if (!overlays) return;
 
     overlays.shirt.group.visible = nextSlots.shirt.active;
@@ -269,9 +275,31 @@ export default function Mannequin3DTab({
 
     const lookMesh = meshesByName.avaturn_look_0;
     if (lookMesh) {
-      // Hide original GLB dress/look when shirt or pants overlays are active (unless dress is active)
-      const usingSeparates = nextSlots.shirt.active || nextSlots.pants.active;
-      lookMesh.visible = nextSlots.dress.active || !usingSeparates;
+      // Never hide avaturn_look_0 (avoids hollow pelvis gap in avaturn_body).
+      // When separates are active without dress, apply a dark matte base under-layer.
+      lookMesh.visible = true;
+      const usingSeparates =
+        (nextSlots.shirt.active || nextSlots.coat.active || nextSlots.pants.active) &&
+        !nextSlots.dress.active;
+      const originals = originalsByMesh.avaturn_look_0 || [];
+
+      if (usingSeparates) {
+        getMaterialList(lookMesh).forEach((mat) => {
+          mat.map = null;
+          if (mat.color) mat.color.set(0x1e2230);
+          mat.roughness = 0.9;
+          mat.needsUpdate = true;
+        });
+      } else if (!nextSlots.dress.active) {
+        getMaterialList(lookMesh).forEach((mat, idx) => {
+          const orig = originals[idx];
+          if (!orig) return;
+          mat.map = orig.map;
+          if (mat.color && orig.color) mat.color.copy(orig.color);
+          if (typeof orig.roughness === 'number') mat.roughness = orig.roughness;
+          mat.needsUpdate = true;
+        });
+      }
     }
   }, []);
 
@@ -303,9 +331,13 @@ export default function Mannequin3DTab({
               texture.repeat.set(uvRepeat, uvRepeat);
               customTextures.add(texture);
 
-              targetMats.forEach((m) => {
+              targetMats.forEach((m, idx) => {
                 m.map = texture;
                 if (m.color) m.color.set(color);
+                if (cat === 'dress') {
+                  const orig = sceneRefs.current.originalsByMesh.avaturn_look_0?.[idx];
+                  m.roughness = typeof orig?.roughness === 'number' ? orig.roughness : 0.65;
+                }
                 m.needsUpdate = true;
               });
               resolve();
@@ -389,6 +421,7 @@ export default function Mannequin3DTab({
               originals[key] = getMaterialList(obj).map((mat) => ({
                 map: mat.map || null,
                 color: mat.color ? mat.color.clone() : new THREE.Color('#ffffff'),
+                roughness: typeof mat.roughness === 'number' ? mat.roughness : 0.7,
               }));
             }
           });
