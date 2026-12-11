@@ -15,6 +15,7 @@ export default function FavoritesTab({ items, loading, onRefresh, onOpenCombo })
       id: c.id,
       name: c.name,
       imageUrl: c.snapshotUrl,
+      slots: c.slots || null,
       look: c.look || null,
       shoes: c.shoes || null,
       is3DCombo: true,

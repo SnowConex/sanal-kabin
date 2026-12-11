@@ -7,25 +7,19 @@ import {
   BookmarkPlus,
   Camera,
   Check,
+  Crop,
+  Eraser,
   Loader2,
   Palette,
   RotateCcw,
   RotateCw,
-  Shirt,
   Upload,
 } from 'lucide-react';
 import { addWardrobeItem } from '../api';
+import { CATEGORIES, CATEGORY_LABELS, normalizeCategory } from '../constants';
 import { saveComboToStorage } from '../utils/comboStorage';
 
 const DEFAULT_MODEL_URL = '/models/model.glb';
-
-const MESH_LABELS = {
-  avaturn_look_0: 'Kıyafet',
-  avaturn_shoes_0: 'Ayakkabı',
-  avaturn_hair_0: 'Saç (Ana)',
-  avaturn_hair_1: 'Saç (Detay)',
-  avaturn_body: 'Vücut',
-};
 
 const GARMENT_COLORS = [
   { id: 'white', label: 'Orijinal / Beyaz', color: '#ffffff' },
@@ -36,6 +30,21 @@ const GARMENT_COLORS = [
   { id: 'emerald', label: 'Zümrüt', color: '#059669' },
   { id: 'burgundy', label: 'Bordo', color: '#881337' },
 ];
+
+const INITIAL_SLOTS = {
+  shirt: { active: false, textureUrl: '', color: '#ffffff', itemId: null, label: '' },
+  coat: { active: false, textureUrl: '', color: '#ffffff', itemId: null, label: '' },
+  dress: { active: false, textureUrl: '', color: '#ffffff', itemId: null, label: '' },
+  pants: { active: false, textureUrl: '', color: '#ffffff', itemId: null, label: '' },
+  shoes: { active: false, textureUrl: '', color: '#ffffff', itemId: null, label: '' },
+};
+
+function createLathe(points, segments = 36) {
+  const vecs = points.map(([r, y]) => new THREE.Vector2(r, y));
+  const geom = new THREE.LatheGeometry(vecs, segments);
+  geom.computeVertexNormals();
+  return geom;
+}
 
 function getMaterialList(mesh) {
   if (!mesh || !mesh.material) return [];
@@ -60,6 +69,157 @@ function disposeObject3D(root, protectedTextures = new Set()) {
   });
 }
 
+// Crops the central 65% of flat-lay garment photos to avoid bedsheet/floor edge bleed
+function centerCropImage(imageUrl, cropRatio = 0.65) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      if (!w || !h) {
+        resolve(imageUrl);
+        return;
+      }
+      const sw = Math.round(w * cropRatio);
+      const sh = Math.round(h * cropRatio);
+      const sx = Math.round((w - sw) / 2);
+      const sy = Math.round((h - sh) / 2);
+
+      const maxDim = 768;
+      const scale = Math.min(1, maxDim / Math.max(sw, sh));
+      const cw = Math.max(1, Math.round(sw * scale));
+      const ch = Math.max(1, Math.round(sh * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, cw, ch);
+      resolve(canvas.toDataURL('image/jpeg', 0.9));
+    };
+    img.onerror = () => resolve(imageUrl);
+    img.src = imageUrl;
+  });
+}
+
+// Build 3 aligned procedural overlay garment groups for normalized T-pose model.glb (1.72m, feet y=0)
+function buildOverlayGarments(scene) {
+  // 1. Shirt (Tişört / Gömlek): torso + T-pose short/three-quarter sleeves
+  const shirtMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.68,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+  const shirtGroup = new THREE.Group();
+  const shirtTorso = new THREE.Mesh(
+    createLathe([
+      [0.132, 1.01],
+      [0.122, 1.10],
+      [0.145, 1.22],
+      [0.162, 1.31],
+      [0.150, 1.39],
+      [0.078, 1.43],
+    ]),
+    shirtMat
+  );
+  shirtTorso.castShadow = true;
+  shirtGroup.add(shirtTorso);
+
+  [-1, 1].forEach((side) => {
+    const sleeve = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.052, 0.044, 0.24, 24),
+      shirtMat
+    );
+    sleeve.rotation.z = Math.PI / 2;
+    sleeve.position.set(side * 0.27, 1.355, 0.0);
+    sleeve.castShadow = true;
+    shirtGroup.add(sleeve);
+  });
+  shirtGroup.visible = false;
+  scene.add(shirtGroup);
+
+  // 2. Coat (Kaban / Mont): wider/longer outer-coat + full sleeves + collar
+  const coatMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.72,
+    metalness: 0.05,
+    side: THREE.DoubleSide,
+  });
+  const coatGroup = new THREE.Group();
+  const coatTorso = new THREE.Mesh(
+    createLathe([
+      [0.205, 0.78],
+      [0.185, 0.92],
+      [0.165, 1.08],
+      [0.178, 1.24],
+      [0.182, 1.36],
+      [0.168, 1.42],
+      [0.092, 1.45],
+    ]),
+    coatMat
+  );
+  coatTorso.castShadow = true;
+  coatGroup.add(coatTorso);
+
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.018, 12, 28), coatMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.set(0, 1.445, 0.005);
+  coatGroup.add(collar);
+
+  [-1, 1].forEach((side) => {
+    const sleeve = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.062, 0.048, 0.44, 24),
+      coatMat
+    );
+    sleeve.rotation.z = Math.PI / 2;
+    sleeve.position.set(side * 0.36, 1.355, 0.0);
+    sleeve.castShadow = true;
+    coatGroup.add(sleeve);
+  });
+  coatGroup.visible = false;
+  scene.add(coatGroup);
+
+  // 3. Pants (Pantolon / Eşofman): hip/waistband + two tapered legs (y ~ 0.09 to 1.04)
+  const pantsMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.75,
+    metalness: 0.03,
+    side: THREE.DoubleSide,
+  });
+  const pantsGroup = new THREE.Group();
+  const waistPelvis = new THREE.Mesh(
+    createLathe([
+      [0.155, 0.84],
+      [0.168, 0.92],
+      [0.150, 0.99],
+      [0.128, 1.04],
+    ]),
+    pantsMat
+  );
+  waistPelvis.castShadow = true;
+  pantsGroup.add(waistPelvis);
+
+  [-1, 1].forEach((side) => {
+    const leg = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.084, 0.056, 0.78, 24),
+      pantsMat
+    );
+    leg.position.set(side * 0.088, 0.48, 0.0);
+    leg.castShadow = true;
+    pantsGroup.add(leg);
+  });
+  pantsGroup.visible = false;
+  scene.add(pantsGroup);
+
+  return {
+    shirt: { group: shirtGroup, mat: shirtMat },
+    coat: { group: coatGroup, mat: coatMat },
+    pants: { group: pantsGroup, mat: pantsMat },
+  };
+}
+
 export default function Mannequin3DTab({
   wardrobeClothes = [],
   onRefreshWardrobe,
@@ -81,133 +241,178 @@ export default function Mannequin3DTab({
     avatarRoot: null,
     meshesByName: {},
     originalsByMesh: {},
+    overlays: null, // { shirt, coat, pants }
     customTextures: new Set(),
-    appliedByMesh: {}, // { [meshName]: { textureUrl, color, label } }
   });
 
   const [loadingModel, setLoadingModel] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [autoRotate, setAutoRotate] = useState(true);
 
-  const [meshNames, setMeshNames] = useState([]);
-  const [targetMesh, setTargetMesh] = useState('avaturn_look_0');
+  const [activeCategory, setActiveCategory] = useState('shirt');
+  const [slots, setSlots] = useState(INITIAL_SLOTS);
   const [uvRepeat, setUvRepeat] = useState(1);
-  const [activeColor, setActiveColor] = useState('#ffffff');
-  const [activeItemId, setActiveItemId] = useState(null);
-  const [appliedLabel, setAppliedLabel] = useState('');
+  const [smartCrop, setSmartCrop] = useState(true);
+
   const [uploadingClothing, setUploadingClothing] = useState(false);
   const [savingCombo, setSavingCombo] = useState(false);
   const [comboSavedToast, setComboSavedToast] = useState(false);
 
-  const applyTextureToMesh = useCallback(
-    (meshName, imageUrl, label, colorHex = '#ffffff') => {
-      const mesh = sceneRefs.current.meshesByName[meshName];
-      if (!mesh || !imageUrl) return;
+  // Sync 3D visibility of GLB meshes & procedural overlays whenever `slots` changes
+  const syncVisibilityToScene = useCallback((nextSlots) => {
+    const { meshesByName, overlays } = sceneRefs.current;
+    if (!overlays) return;
 
-      const loader = new THREE.TextureLoader();
-      loader.load(imageUrl, (texture) => {
-        texture.flipY = false;
-        texture.colorSpace = THREE.SRGBColorSpace;
-        texture.wrapS = THREE.RepeatWrapping;
-        texture.wrapT = THREE.RepeatWrapping;
-        texture.repeat.set(uvRepeat, uvRepeat);
+    overlays.shirt.group.visible = nextSlots.shirt.active;
+    overlays.coat.group.visible = nextSlots.coat.active;
+    overlays.pants.group.visible = nextSlots.pants.active;
 
-        sceneRefs.current.customTextures.add(texture);
-
-        getMaterialList(mesh).forEach((mat) => {
-          mat.map = texture;
-          if (mat.color) mat.color.set(colorHex);
-          mat.needsUpdate = true;
-        });
-
-        sceneRefs.current.appliedByMesh[meshName] = {
-          textureUrl: imageUrl,
-          color: colorHex,
-          label: label || 'Kıyafet',
-        };
-        setActiveColor(colorHex);
-        setAppliedLabel(label || 'Özel Kumaş');
-      });
-    },
-    [uvRepeat]
-  );
-
-  const loadGLBModel = useCallback((url) => {
-    const { scene, avatarRoot } = sceneRefs.current;
-    if (!scene) return;
-
-    setLoadingModel(true);
-    setLoadError('');
-
-    if (avatarRoot) {
-      scene.remove(avatarRoot);
-      disposeObject3D(avatarRoot);
-      sceneRefs.current.avatarRoot = null;
-      sceneRefs.current.meshesByName = {};
-      sceneRefs.current.originalsByMesh = {};
-      sceneRefs.current.appliedByMesh = {};
+    const lookMesh = meshesByName.avaturn_look_0;
+    if (lookMesh) {
+      // Hide original GLB dress/look when shirt or pants overlays are active (unless dress is active)
+      const usingSeparates = nextSlots.shirt.active || nextSlots.pants.active;
+      lookMesh.visible = nextSlots.dress.active || !usingSeparates;
     }
-
-    const loader = new GLTFLoader();
-    loader.load(
-      url,
-      (gltf) => {
-        const model = gltf.scene;
-
-        const rawBox = new THREE.Box3().setFromObject(model);
-        const rawSize = rawBox.getSize(new THREE.Vector3());
-        const scale = rawSize.y > 0 ? 1.72 / rawSize.y : 1;
-        model.scale.setScalar(scale);
-
-        model.updateMatrixWorld(true);
-        const scaledBox = new THREE.Box3().setFromObject(model);
-        const center = scaledBox.getCenter(new THREE.Vector3());
-        model.position.x -= center.x;
-        model.position.z -= center.z;
-        model.position.y -= scaledBox.min.y;
-
-        const discoveredMeshes = {};
-        const originals = {};
-
-        model.traverse((obj) => {
-          if (obj.isMesh) {
-            obj.castShadow = true;
-            obj.receiveShadow = true;
-            const key = obj.name || `mesh_${Object.keys(discoveredMeshes).length}`;
-            discoveredMeshes[key] = obj;
-            originals[key] = getMaterialList(obj).map((mat) => ({
-              map: mat.map || null,
-              color: mat.color ? mat.color.clone() : new THREE.Color('#ffffff'),
-            }));
-          }
-        });
-
-        scene.add(model);
-        sceneRefs.current.avatarRoot = model;
-        sceneRefs.current.meshesByName = discoveredMeshes;
-        sceneRefs.current.originalsByMesh = originals;
-
-        const names = Object.keys(discoveredMeshes);
-        setMeshNames(names);
-        if (discoveredMeshes.avaturn_look_0) {
-          setTargetMesh('avaturn_look_0');
-        } else if (names.length > 0) {
-          setTargetMesh(names[0]);
-        }
-        setAppliedLabel('');
-        setActiveColor('#ffffff');
-        setActiveItemId(null);
-        setLoadingModel(false);
-      },
-      undefined,
-      (err) => {
-        setLoadError(err?.message || '3D model yüklenemedi.');
-        setLoadingModel(false);
-      }
-    );
   }, []);
 
-  // Initialize Three.js Scene + RoomEnvironment + PMREMGenerator
+  const applyToSlot = useCallback(
+    async (category, { textureUrl, color = '#ffffff', itemId = null, label = '' }) => {
+      const cat = normalizeCategory(category);
+      const { meshesByName, overlays, customTextures } = sceneRefs.current;
+
+      const isOverlay = cat === 'shirt' || cat === 'coat' || cat === 'pants';
+      const targetMats = isOverlay
+        ? overlays?.[cat]
+          ? [overlays[cat].mat]
+          : []
+        : cat === 'shoes'
+          ? getMaterialList(meshesByName.avaturn_shoes_0)
+          : getMaterialList(meshesByName.avaturn_look_0);
+
+      if (textureUrl && targetMats.length > 0) {
+        const finalUrl = smartCrop ? await centerCropImage(textureUrl, 0.65) : textureUrl;
+        await new Promise((resolve) => {
+          const loader = new THREE.TextureLoader();
+          loader.load(
+            finalUrl,
+            (texture) => {
+              texture.flipY = isOverlay; // true for procedural Three.js overlays, false for glTF
+              texture.colorSpace = THREE.SRGBColorSpace;
+              texture.wrapS = THREE.RepeatWrapping;
+              texture.wrapT = THREE.RepeatWrapping;
+              texture.repeat.set(uvRepeat, uvRepeat);
+              customTextures.add(texture);
+
+              targetMats.forEach((m) => {
+                m.map = texture;
+                if (m.color) m.color.set(color);
+                m.needsUpdate = true;
+              });
+              resolve();
+            },
+            undefined,
+            () => resolve()
+          );
+        });
+      } else if (targetMats.length > 0) {
+        targetMats.forEach((m) => {
+          if (m.color) m.color.set(color);
+          m.needsUpdate = true;
+        });
+      }
+
+      setSlots((prev) => {
+        const next = { ...prev };
+        if (cat === 'dress') {
+          next.shirt = { ...prev.shirt, active: false };
+          next.pants = { ...prev.pants, active: false };
+        } else if (cat === 'shirt' || cat === 'pants') {
+          next.dress = { ...prev.dress, active: false };
+        }
+        next[cat] = {
+          active: true,
+          textureUrl: textureUrl ?? prev[cat].textureUrl,
+          color,
+          itemId: itemId ?? prev[cat].itemId,
+          label: label || prev[cat].label || CATEGORY_LABELS[cat],
+        };
+        syncVisibilityToScene(next);
+        return next;
+      });
+    },
+    [smartCrop, uvRepeat, syncVisibilityToScene]
+  );
+
+  const loadGLBModel = useCallback(
+    (url) => {
+      const { scene, avatarRoot } = sceneRefs.current;
+      if (!scene) return;
+
+      setLoadingModel(true);
+      setLoadError('');
+
+      if (avatarRoot) {
+        scene.remove(avatarRoot);
+        disposeObject3D(avatarRoot);
+        sceneRefs.current.avatarRoot = null;
+        sceneRefs.current.meshesByName = {};
+        sceneRefs.current.originalsByMesh = {};
+      }
+
+      const loader = new GLTFLoader();
+      loader.load(
+        url,
+        (gltf) => {
+          const model = gltf.scene;
+
+          const rawBox = new THREE.Box3().setFromObject(model);
+          const rawSize = rawBox.getSize(new THREE.Vector3());
+          const scale = rawSize.y > 0 ? 1.72 / rawSize.y : 1;
+          model.scale.setScalar(scale);
+
+          model.updateMatrixWorld(true);
+          const scaledBox = new THREE.Box3().setFromObject(model);
+          const center = scaledBox.getCenter(new THREE.Vector3());
+          model.position.x -= center.x;
+          model.position.z -= center.z;
+          model.position.y -= scaledBox.min.y;
+
+          const discoveredMeshes = {};
+          const originals = {};
+
+          model.traverse((obj) => {
+            if (obj.isMesh) {
+              obj.castShadow = true;
+              obj.receiveShadow = true;
+              const key = obj.name || `mesh_${Object.keys(discoveredMeshes).length}`;
+              discoveredMeshes[key] = obj;
+              originals[key] = getMaterialList(obj).map((mat) => ({
+                map: mat.map || null,
+                color: mat.color ? mat.color.clone() : new THREE.Color('#ffffff'),
+              }));
+            }
+          });
+
+          scene.add(model);
+          sceneRefs.current.avatarRoot = model;
+          sceneRefs.current.meshesByName = discoveredMeshes;
+          sceneRefs.current.originalsByMesh = originals;
+
+          setSlots(INITIAL_SLOTS);
+          syncVisibilityToScene(INITIAL_SLOTS);
+          setLoadingModel(false);
+        },
+        undefined,
+        (err) => {
+          setLoadError(err?.message || '3D model yüklenemedi.');
+          setLoadingModel(false);
+        }
+      );
+    },
+    [syncVisibilityToScene]
+  );
+
+  // Initialize Three.js Scene + RoomEnvironment + PMREMGenerator + Overlays
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -288,10 +493,13 @@ export default function Mannequin3DTab({
     podiumGroup.add(ring);
     scene.add(podiumGroup);
 
+    const overlays = buildOverlayGarments(scene);
+
     sceneRefs.current.scene = scene;
     sceneRefs.current.renderer = renderer;
     sceneRefs.current.camera = camera;
     sceneRefs.current.controls = controls;
+    sceneRefs.current.overlays = overlays;
 
     loadGLBModel(DEFAULT_MODEL_URL);
 
@@ -338,70 +546,85 @@ export default function Mannequin3DTab({
     }
   }, [autoRotate]);
 
-  // Apply pending item from Gardırop tab once model is ready
-  useEffect(() => {
-    if (!loadingModel && pendingWearItem) {
-      const layer = sceneRefs.current.meshesByName.avaturn_look_0 ? 'avaturn_look_0' : targetMesh;
-      setTargetMesh(layer);
-      setActiveItemId(pendingWearItem.id);
-      applyTextureToMesh(layer, pendingWearItem.imageUrl, pendingWearItem.name);
-      onClearPendingWear?.();
-    }
-  }, [loadingModel, pendingWearItem, targetMesh, applyTextureToMesh, onClearPendingWear]);
-
-  // Apply pending combo from Kombinler tab once model is ready
-  useEffect(() => {
-    if (!loadingModel && pendingCombo) {
-      if (pendingCombo.look?.textureUrl) {
-        applyTextureToMesh(
-          'avaturn_look_0',
-          pendingCombo.look.textureUrl,
-          pendingCombo.name,
-          pendingCombo.look.color || '#ffffff'
-        );
-      } else if (pendingCombo.look?.color && sceneRefs.current.meshesByName.avaturn_look_0) {
-        getMaterialList(sceneRefs.current.meshesByName.avaturn_look_0).forEach((m) => {
-          if (m.color) m.color.set(pendingCombo.look.color);
-          m.needsUpdate = true;
-        });
-      }
-
-      if (pendingCombo.shoes?.textureUrl) {
-        applyTextureToMesh(
-          'avaturn_shoes_0',
-          pendingCombo.shoes.textureUrl,
-          pendingCombo.name,
-          pendingCombo.shoes.color || '#ffffff'
-        );
-      } else if (pendingCombo.shoes?.color && sceneRefs.current.meshesByName.avaturn_shoes_0) {
-        getMaterialList(sceneRefs.current.meshesByName.avaturn_shoes_0).forEach((m) => {
-          if (m.color) m.color.set(pendingCombo.shoes.color);
-          m.needsUpdate = true;
-        });
-      }
-
-      setAppliedLabel(pendingCombo.name || 'Kayıtlı Kombin');
-      onClearPendingCombo?.();
-    }
-  }, [loadingModel, pendingCombo, applyTextureToMesh, onClearPendingCombo]);
-
   // Live update UV repeat when slider changes
   useEffect(() => {
-    const mesh = sceneRefs.current.meshesByName[targetMesh];
-    getMaterialList(mesh).forEach((mat) => {
-      if (mat.map && sceneRefs.current.customTextures.has(mat.map)) {
+    const { meshesByName, overlays, customTextures } = sceneRefs.current;
+    const mats = [
+      ...(overlays ? [overlays.shirt.mat, overlays.coat.mat, overlays.pants.mat] : []),
+      ...getMaterialList(meshesByName.avaturn_look_0),
+      ...getMaterialList(meshesByName.avaturn_shoes_0),
+    ];
+    mats.forEach((mat) => {
+      if (mat.map && customTextures.has(mat.map)) {
         mat.map.repeat.set(uvRepeat, uvRepeat);
         mat.map.needsUpdate = true;
       }
     });
-  }, [uvRepeat, targetMesh]);
+  }, [uvRepeat]);
 
-  // Upload clothing photo -> Auto-save to Wardrobe -> Apply immediately to 3D avatar
+  // Apply pending item from Gardırop tab
+  useEffect(() => {
+    if (!loadingModel && pendingWearItem) {
+      const cat = normalizeCategory(pendingWearItem.category);
+      setActiveCategory(cat);
+      applyToSlot(cat, {
+        textureUrl: pendingWearItem.imageUrl,
+        itemId: pendingWearItem.id,
+        label: pendingWearItem.name,
+      });
+      onClearPendingWear?.();
+    }
+  }, [loadingModel, pendingWearItem, applyToSlot, onClearPendingWear]);
+
+  // Restore all 5 slots from a saved Kombinler entry
+  useEffect(() => {
+    if (!loadingModel && pendingCombo) {
+      const restore = async () => {
+        if (pendingCombo.slots) {
+          for (const cat of ['shirt', 'coat', 'dress', 'pants', 'shoes']) {
+            const slotData = pendingCombo.slots[cat];
+            if (slotData?.active) {
+              await applyToSlot(cat, {
+                textureUrl: slotData.textureUrl || '',
+                color: slotData.color || '#ffffff',
+                itemId: slotData.itemId || null,
+                label: slotData.label || pendingCombo.name,
+              });
+            }
+          }
+        } else {
+          if (pendingCombo.look?.textureUrl) {
+            await applyToSlot('dress', {
+              textureUrl: pendingCombo.look.textureUrl,
+              color: pendingCombo.look.color || '#ffffff',
+              label: pendingCombo.name,
+            });
+          }
+          if (pendingCombo.shoes?.textureUrl) {
+            await applyToSlot('shoes', {
+              textureUrl: pendingCombo.shoes.textureUrl,
+              color: pendingCombo.shoes.color || '#ffffff',
+              label: pendingCombo.name,
+            });
+          }
+        }
+        onClearPendingCombo?.();
+      };
+      restore();
+    }
+  }, [loadingModel, pendingCombo, applyToSlot, onClearPendingCombo]);
+
+  // Upload clothing -> auto-save with activeCategory -> apply immediately
   const handleUploadTexture = async (file) => {
     if (!file) return;
     const cleanName = file.name.replace(/\.[^.]+$/, '') || 'Yeni Kıyafet';
     const localUrl = URL.createObjectURL(file);
-    applyTextureToMesh(targetMesh, localUrl, cleanName);
+
+    await applyToSlot(activeCategory, {
+      textureUrl: localUrl,
+      color: '#ffffff',
+      label: cleanName,
+    });
 
     setUploadingClothing(true);
     try {
@@ -409,73 +632,72 @@ export default function Mannequin3DTab({
         imageFile: file,
         type: 'clothing',
         name: cleanName,
-        category: targetMesh === 'avaturn_shoes_0' ? 'bottom' : 'top',
+        category: activeCategory,
       });
       if (savedItem?.id) {
-        setActiveItemId(savedItem.id);
-        sceneRefs.current.appliedByMesh[targetMesh] = {
-          textureUrl: savedItem.imageUrl,
-          color: '#ffffff',
-          label: savedItem.name,
-        };
+        setSlots((prev) => ({
+          ...prev,
+          [activeCategory]: {
+            ...prev[activeCategory],
+            itemId: savedItem.id,
+            textureUrl: savedItem.imageUrl,
+            label: savedItem.name,
+          },
+        }));
       }
       await onRefreshWardrobe?.();
     } catch {
-      // Keep local texture applied even if offline
+      // Keep local texture applied even if backend is unavailable
     } finally {
       setUploadingClothing(false);
     }
   };
 
-  const handleUploadCustomGLB = (file) => {
-    if (!file) return;
-    const url = URL.createObjectURL(file);
-    loadGLBModel(url);
+  const handleClearSlot = (cat) => {
+    const { meshesByName, originalsByMesh, overlays } = sceneRefs.current;
+    if (cat === 'dress' || cat === 'shoes') {
+      const meshName = cat === 'shoes' ? 'avaturn_shoes_0' : 'avaturn_look_0';
+      const mesh = meshesByName[meshName];
+      const originals = originalsByMesh[meshName];
+      if (mesh && originals) {
+        getMaterialList(mesh).forEach((mat, idx) => {
+          const orig = originals[idx];
+          if (!orig) return;
+          mat.map = orig.map;
+          if (mat.color && orig.color) mat.color.copy(orig.color);
+          mat.needsUpdate = true;
+        });
+      }
+    } else if (overlays?.[cat]) {
+      overlays[cat].mat.map = null;
+      overlays[cat].mat.color.set('#ffffff');
+      overlays[cat].mat.needsUpdate = true;
+    }
+
+    setSlots((prev) => {
+      const next = { ...prev, [cat]: { ...INITIAL_SLOTS[cat] } };
+      syncVisibilityToScene(next);
+      return next;
+    });
   };
 
-  const handleColorTint = (hex) => {
-    const mesh = sceneRefs.current.meshesByName[targetMesh];
-    if (!mesh) return;
-    getMaterialList(mesh).forEach((mat) => {
-      if (mat.color) mat.color.set(hex);
-      mat.needsUpdate = true;
-    });
-    const prev = sceneRefs.current.appliedByMesh[targetMesh] || {};
-    sceneRefs.current.appliedByMesh[targetMesh] = { ...prev, color: hex };
-    setActiveColor(hex);
-  };
-
-  const handleResetOriginal = () => {
-    const mesh = sceneRefs.current.meshesByName[targetMesh];
-    const originals = sceneRefs.current.originalsByMesh[targetMesh];
-    if (!mesh || !originals) return;
-
-    getMaterialList(mesh).forEach((mat, idx) => {
-      const orig = originals[idx];
-      if (!orig) return;
-      mat.map = orig.map;
-      if (mat.color && orig.color) mat.color.copy(orig.color);
-      mat.needsUpdate = true;
-    });
-    delete sceneRefs.current.appliedByMesh[targetMesh];
-    setActiveColor('#ffffff');
-    setActiveItemId(null);
-    setAppliedLabel('');
+  const handleResetAll = () => {
+    ['shirt', 'coat', 'dress', 'pants', 'shoes'].forEach((cat) => handleClearSlot(cat));
   };
 
   const handleSaveCombo = async () => {
-    const { renderer, appliedByMesh } = sceneRefs.current;
+    const { renderer } = sceneRefs.current;
     if (!renderer || savingCombo) return;
 
     setSavingCombo(true);
     setComboSavedToast(false);
     try {
       const snapshotDataUrl = renderer.domElement.toDataURL('image/png');
-      const lookMeta = appliedByMesh.avaturn_look_0 || null;
-      const shoesMeta = appliedByMesh.avaturn_shoes_0 || null;
+      const activeLabels = Object.values(slots)
+        .filter((s) => s.active && s.label)
+        .map((s) => s.label);
       const comboName =
-        lookMeta?.label ||
-        shoesMeta?.label ||
+        activeLabels.slice(0, 2).join(' + ') ||
         `3D Kombin ${new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}`;
 
       let backendItem = null;
@@ -484,18 +706,17 @@ export default function Mannequin3DTab({
           imageBase64: snapshotDataUrl,
           type: 'result',
           name: comboName,
-          category: 'top',
+          category: 'dress',
         });
       } catch {
-        // Still persist locally if backend is unreachable
+        // Persist locally if backend is unreachable
       }
 
       saveComboToStorage({
         id: backendItem?.id || `combo_${Date.now()}`,
         name: comboName,
         snapshotUrl: backendItem?.imageUrl || snapshotDataUrl,
-        look: lookMeta ? { textureUrl: lookMeta.textureUrl || '', color: lookMeta.color || '#ffffff' } : null,
-        shoes: shoesMeta ? { textureUrl: shoesMeta.textureUrl || '', color: shoesMeta.color || '#ffffff' } : null,
+        slots,
         createdAt: new Date().toISOString(),
       });
 
@@ -529,12 +750,7 @@ export default function Mannequin3DTab({
     controls.update();
   };
 
-  const orderedMeshes = [...meshNames].sort((a, b) => {
-    const order = ['avaturn_look_0', 'avaturn_shoes_0', 'avaturn_hair_0', 'avaturn_hair_1', 'avaturn_body'];
-    const ia = order.indexOf(a);
-    const ib = order.indexOf(b);
-    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-  });
+  const activeSlot = slots[activeCategory];
 
   return (
     <>
@@ -586,47 +802,56 @@ export default function Mannequin3DTab({
 
         {wardrobeClothes.length === 0 ? (
           <p style={{ margin: 0, fontSize: 12, color: '#94a3b8' }}>
-            Aşağıdan bir kıyafet fotoğrafı yükle; otomatik kaydedilsin ve tek dokunuşla giydir.
+            Aşağıdan kategori seçip kıyafet yükle; otomatik kaydedilsin ve tek dokunuşla giydir.
           </p>
         ) : (
           <div className="wardrobe-strip">
-            {wardrobeClothes.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`strip-item ${activeItemId === item.id ? 'active' : ''}`}
-                onClick={() => {
-                  setActiveItemId(item.id);
-                  applyTextureToMesh(targetMesh, item.imageUrl, item.name);
-                }}
-              >
-                <img src={item.imageUrl} alt={item.name} />
-                <span>{item.name}</span>
-              </button>
-            ))}
+            {wardrobeClothes.map((item) => {
+              const cat = normalizeCategory(item.category);
+              const isItemActive = slots[cat]?.active && slots[cat]?.itemId === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`strip-item ${isItemActive ? 'active' : ''}`}
+                  onClick={() => {
+                    setActiveCategory(cat);
+                    applyToSlot(cat, {
+                      textureUrl: item.imageUrl,
+                      itemId: item.id,
+                      label: item.name,
+                    });
+                  }}
+                >
+                  <img src={item.imageUrl} alt={item.name} />
+                  <span className="strip-badge">{CATEGORY_LABELS[cat]}</span>
+                  <span className="strip-name">{item.name}</span>
+                </button>
+              );
+            })}
           </div>
         )}
       </section>
 
       {/* Controls Card */}
       <section className="result-card">
-        {orderedMeshes.length > 0 && (
-          <div>
-            <span className="section-label">Hedef Bölge</span>
-            <div className="quick-sample-row">
-              {orderedMeshes.map((name) => (
-                <button
-                  key={name}
-                  type="button"
-                  className={`chip-btn ${targetMesh === name ? 'active' : ''}`}
-                  onClick={() => setTargetMesh(name)}
-                >
-                  {MESH_LABELS[name] || name}
-                </button>
-              ))}
-            </div>
+        {/* 5-Pill Category Selector */}
+        <div>
+          <span className="section-label">Kıyafet Kategorisi Seç</span>
+          <div className="quick-sample-row">
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                className={`chip-btn ${activeCategory === cat.id ? 'active' : ''}`}
+                onClick={() => setActiveCategory(cat.id)}
+              >
+                {cat.label}
+                {slots[cat.id].active ? ' •' : ''}
+              </button>
+            ))}
           </div>
-        )}
+        </div>
 
         <input
           ref={textureInputRef}
@@ -640,7 +865,10 @@ export default function Mannequin3DTab({
           type="file"
           accept=".glb,.gltf"
           hidden
-          onChange={(e) => handleUploadCustomGLB(e.target.files?.[0])}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) loadGLBModel(URL.createObjectURL(file));
+          }}
         />
 
         <div className="result-actions">
@@ -679,14 +907,14 @@ export default function Mannequin3DTab({
           </button>
         </div>
 
-        {/* UV Repeat / Scale Slider */}
+        {/* UV Repeat & Smart Crop Toggle */}
         <div>
           <div className="result-header" style={{ marginBottom: 4 }}>
             <span className="section-label" style={{ margin: 0 }}>
               Desen Ölçeği ({uvRepeat.toFixed(1)}x)
             </span>
-            {appliedLabel && (
-              <span style={{ fontSize: 11, color: '#d8b4fe' }}>{appliedLabel}</span>
+            {activeSlot.label && (
+              <span style={{ fontSize: 11, color: '#d8b4fe' }}>{activeSlot.label}</span>
             )}
           </div>
           <input
@@ -705,7 +933,7 @@ export default function Mannequin3DTab({
         <div>
           <span className="section-label">
             <Palette size={12} style={{ marginRight: 5, verticalAlign: '-1px' }} />
-            Renk Tonu
+            Renk Tonu ({CATEGORY_LABELS[activeCategory]})
           </span>
           <div className="swatch-row">
             {GARMENT_COLORS.map((c) => (
@@ -714,19 +942,37 @@ export default function Mannequin3DTab({
                 type="button"
                 title={c.label}
                 aria-label={c.label}
-                className={`swatch-btn ${activeColor === c.color ? 'active' : ''}`}
+                className={`swatch-btn ${activeSlot.color === c.color ? 'active' : ''}`}
                 style={{ backgroundColor: c.color }}
-                onClick={() => handleColorTint(c.color)}
+                onClick={() => applyToSlot(activeCategory, { color: c.color })}
               />
             ))}
           </div>
         </div>
 
-        {/* Reset & Custom GLB Upload */}
+        {/* Utility Helpers */}
         <div className="quick-sample-row">
-          <button type="button" className="chip-btn" onClick={handleResetOriginal}>
+          <button
+            type="button"
+            className={`chip-btn ${smartCrop ? 'active' : ''}`}
+            onClick={() => setSmartCrop((v) => !v)}
+          >
+            <Crop size={14} />
+            Merkezi Kırp (%65)
+          </button>
+          {activeSlot.active && (
+            <button
+              type="button"
+              className="chip-btn"
+              onClick={() => handleClearSlot(activeCategory)}
+            >
+              <Eraser size={14} />
+              Seçili Katmanı Kaldır
+            </button>
+          )}
+          <button type="button" className="chip-btn" onClick={handleResetAll}>
             <RotateCcw size={14} />
-            Orijinal Kıyafete Dön
+            Orijinale Dön
           </button>
           <button
             type="button"
@@ -734,7 +980,7 @@ export default function Mannequin3DTab({
             onClick={() => glbInputRef.current?.click()}
           >
             <Upload size={14} />
-            Özel .GLB Yükle
+            Özel .GLB
           </button>
         </div>
       </section>

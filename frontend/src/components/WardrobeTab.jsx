@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Camera, Loader2, Plus, Shirt, Trash2, X } from 'lucide-react';
-import { CATEGORIES, CATEGORY_LABELS } from '../constants';
+import { CATEGORIES, CATEGORY_LABELS, normalizeCategory } from '../constants';
 import { addWardrobeItem, deleteWardrobeItem } from '../api';
 
 export default function WardrobeTab({ items, loading, onRefresh, onTryClothing }) {
@@ -9,13 +9,14 @@ export default function WardrobeTab({ items, loading, onRefresh, onTryClothing }
   const [modalOpen, setModalOpen] = useState(false);
 
   const [newName, setNewName] = useState('');
-  const [newCategory, setNewCategory] = useState('top');
+  const [newCategory, setNewCategory] = useState('shirt');
   const [newFile, setNewFile] = useState(null);
   const [newPreview, setNewPreview] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const filtered = filter === 'all' ? items : items.filter((item) => item.category === filter);
+  const filtered =
+    filter === 'all' ? items : items.filter((item) => normalizeCategory(item.category) === filter);
 
   const handleFileChange = (file) => {
     if (!file) return;
@@ -208,12 +209,12 @@ export default function WardrobeTab({ items, loading, onRefresh, onTryClothing }
 
             <div>
               <span className="section-label">Kategori</span>
-              <div className="segmented-control">
+              <div className="quick-sample-row">
                 {CATEGORIES.map((cat) => (
                   <button
                     key={cat.id}
                     type="button"
-                    className={`segment-btn ${newCategory === cat.id ? 'active' : ''}`}
+                    className={`chip-btn ${newCategory === cat.id ? 'active' : ''}`}
                     onClick={() => setNewCategory(cat.id)}
                   >
                     {cat.label}

@@ -812,7 +812,8 @@ select {
 }
 
 .strip-item {
-  flex: 0 0 82px;
+  position: relative;
+  flex: 0 0 88px;
   scroll-snap-align: start;
   background: rgba(255, 255, 255, 0.04);
   border: 1.5px solid var(--border);
@@ -839,7 +840,24 @@ select {
   display: block;
 }
 
-.strip-item span {
+.strip-item .strip-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: rgba(15, 15, 19, 0.82);
+  color: #f3e8ff;
+  backdrop-filter: blur(6px);
+  max-width: 78px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.strip-item .strip-name {
   font-size: 11px;
   font-weight: 600;
   padding: 5px 6px;
