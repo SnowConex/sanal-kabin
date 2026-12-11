@@ -1,28 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  BookmarkCheck,
   Camera,
   Check,
   Download,
   Heart,
   Loader2,
-  Save,
   Shirt,
   Sparkles,
   Trash2,
   User,
-  Wand2,
-  X,
 } from 'lucide-react';
-import { CATEGORIES, CATEGORY_LABELS } from '../constants';
-import { addWardrobeItem, runTryOn, saveDefaultModel } from '../api';
-import { createSampleClothingFile, createSamplePersonFile } from '../utils/sampleImages';
+import { CATEGORIES, CATEGORY_LABELS, normalizeCategory } from '../constants';
+import { addWardrobeItem, saveDefaultModel } from '../api';
+import { runIdmVtonTryOn, toResizedDataUrl } from '../services/idmVtonClient';
 import BeforeAfterCompare from './BeforeAfterCompare';
+
+const PERSON_STORAGE_KEY = 'sanal-kabin-person-v1';
 
 export default function TryOnTab({
   savedModel,
   onModelSaved,
-  wardrobeClothes,
+  wardrobeClothes = [],
+  onRefreshWardrobe,
   selectedWardrobeItem,
   onClearSelectedWardrobe,
   onSavedFavorite,
@@ -30,170 +29,161 @@ export default function TryOnTab({
   const personInputRef = useRef(null);
   const clothingInputRef = useRef(null);
 
+  const [personSource, setPersonSource] = useState(() => {
+    try {
+      return localStorage.getItem(PERSON_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [personFile, setPersonFile] = useState(null);
-  const [personPreview, setPersonPreview] = useState('');
-  const [savingModel, setSavingModel] = useState(false);
-  const [modelSavedFeedback, setModelSavedFeedback] = useState(false);
 
   const [clothingFile, setClothingFile] = useState(null);
   const [clothingPreview, setClothingPreview] = useState('');
-  const [clothingId, setClothingId] = useState(null);
   const [clothingLabel, setClothingLabel] = useState('');
+  const [activeClothingId, setActiveClothingId] = useState(null);
 
-  const [category, setCategory] = useState('top');
+  const [category, setCategory] = useState('shirt');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
-  const [savedFav, setSavedFav] = useState(false);
-  const [savingFav, setSavingFav] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [savedCombo, setSavedCombo] = useState(false);
+  const [savingCombo, setSavingCombo] = useState(false);
 
-  // Sync when user clicks "Dene" from Gardırop tab
+  // If no localStorage person photo yet, hydrate from backend savedModel
+  useEffect(() => {
+    if (!personSource && savedModel?.imageUrl) {
+      setPersonSource(savedModel.imageUrl);
+    }
+  }, [personSource, savedModel]);
+
+  // Sync when user selects an item from Gardırop tab
   useEffect(() => {
     if (selectedWardrobeItem) {
       setClothingFile(null);
-      setClothingId(selectedWardrobeItem.id);
+      setActiveClothingId(selectedWardrobeItem.id);
       setClothingPreview(selectedWardrobeItem.imageUrl);
       setClothingLabel(selectedWardrobeItem.name || 'Gardırop Kıyafeti');
-      if (selectedWardrobeItem.category) {
-        setCategory(selectedWardrobeItem.category);
-      }
+      setCategory(normalizeCategory(selectedWardrobeItem.category));
       setResult(null);
-      setSavedFav(false);
+      setSavedCombo(false);
       onClearSelectedWardrobe?.();
     }
   }, [selectedWardrobeItem, onClearSelectedWardrobe]);
 
-  // Clean up object URLs
-  useEffect(() => {
-    return () => {
-      if (personPreview.startsWith('blob:')) URL.revokeObjectURL(personPreview);
-    };
-  }, [personPreview]);
+  const activePersonUrl = personSource || savedModel?.imageUrl || '';
 
-  useEffect(() => {
-    return () => {
-      if (clothingPreview.startsWith('blob:')) URL.revokeObjectURL(clothingPreview);
-    };
-  }, [clothingPreview]);
-
-  const handlePersonSelect = (file) => {
+  // Upload person photo -> persistently save to localStorage + backend /api/model
+  const handlePersonSelect = async (file) => {
     if (!file) return;
-    setPersonFile(file);
-    setPersonPreview(URL.createObjectURL(file));
-    setModelSavedFeedback(false);
+    setError('');
     setResult(null);
-    setError('');
-  };
+    setPersonFile(file);
 
-  const handleSaveDefaultModel = async () => {
-    if (!personFile || savingModel) return;
-    setSavingModel(true);
-    setError('');
     try {
-      const updated = await saveDefaultModel(personFile);
-      onModelSaved?.(updated);
-      setModelSavedFeedback(true);
-      // Switch to server-persisted model so state stays synced across reloads
-      setPersonFile(null);
-      setPersonPreview('');
-    } catch (err) {
-      setError(err.message || 'Model kalıcı olarak kaydedilemedi.');
-    } finally {
-      setSavingModel(false);
+      const dataUrl = await toResizedDataUrl(file, 1024);
+      setPersonSource(dataUrl);
+      try {
+        localStorage.setItem(PERSON_STORAGE_KEY, dataUrl);
+      } catch {
+        // Ignore quota errors
+      }
+      saveDefaultModel(file)
+        .then((m) => m && onModelSaved?.(m))
+        .catch(() => {});
+    } catch {
+      const localUrl = URL.createObjectURL(file);
+      setPersonSource(localUrl);
     }
   };
 
-  const handleClothingSelect = (file) => {
+  // Upload clothing photo -> auto-save to Gardırop + select immediately
+  const handleClothingSelect = async (file) => {
     if (!file) return;
+    const cleanName = file.name.replace(/\.[^.]+$/, '') || 'Yeni Kıyafet';
+    const localUrl = URL.createObjectURL(file);
+
     setClothingFile(file);
-    setClothingId(null);
-    setClothingLabel(file.name.replace(/\.[^.]+$/, ''));
-    setClothingPreview(URL.createObjectURL(file));
+    setActiveClothingId(null);
+    setClothingLabel(cleanName);
+    setClothingPreview(localUrl);
     setResult(null);
     setError('');
-  };
 
-  const handlePickWardrobeItem = (item) => {
-    setClothingFile(null);
-    setClothingId(item.id);
-    setClothingPreview(item.imageUrl);
-    setClothingLabel(item.name || 'Gardırop Kıyafeti');
-    if (item.category) setCategory(item.category);
-    setPickerOpen(false);
-    setResult(null);
-    setError('');
+    try {
+      const saved = await addWardrobeItem({
+        imageFile: file,
+        type: 'clothing',
+        name: cleanName,
+        category,
+      });
+      if (saved?.id) {
+        setActiveClothingId(saved.id);
+        setClothingPreview(saved.imageUrl);
+      }
+      await onRefreshWardrobe?.();
+    } catch {
+      // Keep local preview even if save fails
+    }
   };
-
-  const handleLoadSamplePerson = async () => {
-    const file = await createSamplePersonFile();
-    handlePersonSelect(file);
-  };
-
-  const handleLoadSampleClothing = async () => {
-    const file = await createSampleClothingFile(category);
-    handleClothingSelect(file);
-  };
-
-  const activePersonPreview = personPreview || savedModel?.imageUrl || '';
-  const usingSavedModel = !personFile && Boolean(savedModel?.imageUrl);
 
   const handleTryOn = async () => {
-    if ((!personFile && !savedModel?.imageUrl) || (!clothingFile && !clothingId)) {
-      setError('Lütfen hem kişi fotoğrafı hem de kıyafet seçin.');
+    const personInput = personFile || activePersonUrl;
+    const clothingInput = clothingFile || clothingPreview;
+    if (!personInput || !clothingInput) {
+      setError('Lütfen hem kendi fotoğrafınızı hem de kıyafet seçin.');
       return;
     }
 
     setLoading(true);
     setError('');
-    setSavedFav(false);
+    setSavedCombo(false);
 
     try {
-      const data = await runTryOn({
-        personFile,
-        clothingFile,
-        clothingId,
+      const data = await runIdmVtonTryOn({
+        personSource: personInput,
+        clothingSource: clothingInput,
         category,
       });
       setResult(data);
     } catch (err) {
-      setError(err.message || 'Deneme sırasında bir hata oluştu.');
+      setError(err.message || 'AI deneme sırasında bir hata oluştu.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleSaveFavorite = async () => {
-    if (!result?.resultUrl || savedFav || savingFav) return;
-    setSavingFav(true);
+  const handleSaveToCombos = async () => {
+    if (!result?.resultUrl || savedCombo || savingCombo) return;
+    setSavingCombo(true);
     try {
       const name = clothingLabel
         ? `${clothingLabel} (${CATEGORY_LABELS[category] || category})`
-        : `${CATEGORY_LABELS[category] || 'Kombin'} Denemesi`;
+        : `${CATEGORY_LABELS[category] || 'Kombin'} AI Denemesi`;
       await addWardrobeItem({
         imageUrl: result.resultUrl,
         type: 'result',
         name,
-        category: result.category || category,
+        category,
       });
-      setSavedFav(true);
+      setSavedCombo(true);
       onSavedFavorite?.();
     } catch (err) {
-      setError(err.message || 'Favorilere kaydedilemedi.');
+      setError(err.message || 'Kombinler listesine kaydedilemedi.');
     } finally {
-      setSavingFav(false);
+      setSavingCombo(false);
     }
   };
 
-  const canTry = Boolean((personFile || savedModel?.imageUrl) && (clothingFile || clothingId) && !loading);
+  const canTry = Boolean(activePersonUrl && (clothingFile || clothingPreview) && !loading);
 
   return (
     <>
       <div className="upload-grid">
         {/* Person Photo Card */}
-        <div className={`upload-card ${activePersonPreview ? 'has-image' : ''}`}>
+        <div className={`upload-card ${activePersonUrl ? 'has-image' : ''}`}>
           <span className="upload-card-label">
-            {usingSavedModel ? 'Kayıtlı Model' : '1. Kişi'}
+            {activePersonUrl ? 'Kayıtlı Model' : '1. Kişi'}
           </span>
           <input
             ref={personInputRef}
@@ -202,9 +192,9 @@ export default function TryOnTab({
             hidden
             onChange={(e) => handlePersonSelect(e.target.files?.[0])}
           />
-          {activePersonPreview ? (
+          {activePersonUrl ? (
             <>
-              <img src={activePersonPreview} alt="Kişi fotoğrafı" className="upload-preview" />
+              <img src={activePersonUrl} alt="Kişi fotoğrafı" className="upload-preview" />
               <div className="card-actions-overlay">
                 <button
                   type="button"
@@ -214,20 +204,23 @@ export default function TryOnTab({
                   <Camera size={13} />
                   Değiştir
                 </button>
-                {personFile && (
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    aria-label="Seçili fotoğrafı kaldır"
-                    onClick={() => {
-                      setPersonFile(null);
-                      setPersonPreview('');
-                      setResult(null);
-                    }}
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="mini-btn"
+                  aria-label="Kayıtlı modeli kaldır"
+                  onClick={() => {
+                    setPersonFile(null);
+                    setPersonSource('');
+                    try {
+                      localStorage.removeItem(PERSON_STORAGE_KEY);
+                    } catch {
+                      // ignore
+                    }
+                    setResult(null);
+                  }}
+                >
+                  <Trash2 size={13} />
+                </button>
               </div>
             </>
           ) : (
@@ -242,7 +235,7 @@ export default function TryOnTab({
                 <User size={22} />
               </div>
               <strong>Kişi Fotoğrafı</strong>
-              <span>Galeri veya kamera</span>
+              <span>Bir kez yükle, hep kalsın</span>
             </div>
           )}
         </div>
@@ -275,7 +268,7 @@ export default function TryOnTab({
                   aria-label="Kıyafeti kaldır"
                   onClick={() => {
                     setClothingFile(null);
-                    setClothingId(null);
+                    setActiveClothingId(null);
                     setClothingPreview('');
                     setClothingLabel('');
                     setResult(null);
@@ -297,56 +290,64 @@ export default function TryOnTab({
                 <Shirt size={22} />
               </div>
               <strong>Kıyafet Seç</strong>
-              <span>Fotoğraf yükle</span>
+              <span>Yükle &amp; Gardıroba Ekle</span>
             </div>
           )}
         </div>
       </div>
 
-      {/* Quick Helpers Row */}
-      <div className="quick-sample-row">
-        {personFile && (
-          <button
-            type="button"
-            className="chip-btn active"
-            disabled={savingModel}
-            onClick={handleSaveDefaultModel}
-          >
-            {savingModel ? <Loader2 size={14} className="spin" /> : <Save size={14} />}
-            {savingModel ? 'Kaydediliyor...' : 'Modeli Kalıcı Kaydet'}
-          </button>
-        )}
-        {modelSavedFeedback && !personFile && (
-          <span className="chip-btn active">
-            <BookmarkCheck size={14} />
-            Kayıtlı Model Güncellendi
+      {/* Inline Wardrobe Strip: Kayıtlı Kıyafetlerim (Dokun & Dene) */}
+      <section className="result-card">
+        <div className="result-header">
+          <span className="section-label" style={{ margin: 0 }}>
+            Kayıtlı Kıyafetlerim (Dokun &amp; Dene)
           </span>
+          <span style={{ fontSize: 11, color: '#94a3b8' }}>{wardrobeClothes.length} parça</span>
+        </div>
+
+        {wardrobeClothes.length === 0 ? (
+          <p style={{ margin: 0, fontSize: 12, color: '#94a3b8' }}>
+            Bir kıyafet fotoğrafı yüklediğinde otomatik gardırobuna eklenir.
+          </p>
+        ) : (
+          <div className="wardrobe-strip">
+            {wardrobeClothes.map((item) => {
+              const cat = normalizeCategory(item.category);
+              const isSelected = activeClothingId === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`strip-item ${isSelected ? 'active' : ''}`}
+                  onClick={() => {
+                    setClothingFile(null);
+                    setActiveClothingId(item.id);
+                    setClothingPreview(item.imageUrl);
+                    setClothingLabel(item.name);
+                    setCategory(cat);
+                    setResult(null);
+                    setError('');
+                  }}
+                >
+                  <img src={item.imageUrl} alt={item.name} />
+                  <span className="strip-badge">{CATEGORY_LABELS[cat]}</span>
+                  <span className="strip-name">{item.name}</span>
+                </button>
+              );
+            })}
+          </div>
         )}
-        <button type="button" className="chip-btn" onClick={() => setPickerOpen(true)}>
-          <Shirt size={14} />
-          Gardıroptan Seç ({wardrobeClothes.length})
-        </button>
-        <button type="button" className="chip-btn" onClick={handleLoadSamplePerson}>
-          <Wand2 size={14} />
-          Örnek Kişi
-        </button>
-        <button type="button" className="chip-btn" onClick={handleLoadSampleClothing}>
-          <Wand2 size={14} />
-          Örnek Kıyafet
-        </button>
-      </div>
+      </section>
 
       {/* Category Selector */}
       <div>
         <span className="section-label">Kıyafet Kategorisi</span>
-        <div className="segmented-control" role="radiogroup" aria-label="Kıyafet Kategorisi">
+        <div className="quick-sample-row">
           {CATEGORIES.map((cat) => (
             <button
               key={cat.id}
               type="button"
-              role="radio"
-              aria-checked={category === cat.id}
-              className={`segment-btn ${category === cat.id ? 'active' : ''}`}
+              className={`chip-btn ${category === cat.id ? 'active' : ''}`}
               onClick={() => setCategory(cat.id)}
             >
               {cat.label}
@@ -362,43 +363,41 @@ export default function TryOnTab({
         {loading ? (
           <>
             <Loader2 size={20} className="spin" />
-            Kıyafet Giydiriliyor...
+            Yapay zeka kıyafeti üzerine giydiriyor (15–30 sn)...
           </>
         ) : (
           <>
             <Sparkles size={20} />
-            Üzerimde Dene
+            Üzerimde Dene (AI)
           </>
         )}
       </button>
 
       {/* Before / After Comparison Result */}
       {result && (
-        <section className="result-card" aria-label="Deneme Sonucu">
+        <section className="result-card" aria-label="AI Deneme Sonucu">
           <div className="result-header">
-            <h2 className="result-title">Deneme Sonucu</h2>
-            <span className="status-pill">
-              {result.mode === 'demo' ? 'Demo Modu' : `AI (${result.mode})`}
-            </span>
+            <h2 className="result-title">AI Deneme Sonucu</h2>
+            <span className="status-pill">IDM-VTON AI</span>
           </div>
 
-          {result.message && <div className="alert-banner info">{result.message}</div>}
-
-          <BeforeAfterCompare beforeUrl={activePersonPreview} afterUrl={result.resultUrl} />
+          <BeforeAfterCompare beforeUrl={activePersonUrl} afterUrl={result.resultUrl} />
 
           <div className="result-actions">
             <button
               type="button"
               className="secondary-btn"
-              onClick={handleSaveFavorite}
-              disabled={savedFav || savingFav}
+              onClick={handleSaveToCombos}
+              disabled={savedCombo || savingCombo}
             >
-              {savedFav ? <Check size={17} /> : <Heart size={17} />}
-              {savedFav ? 'Favorilerde' : savingFav ? 'Kaydediliyor...' : 'Favorilere Kaydet'}
+              {savedCombo ? <Check size={17} /> : <Heart size={17} />}
+              {savedCombo ? 'Kombinlerde' : savingCombo ? 'Kaydediliyor...' : 'Kombinlere Kaydet'}
             </button>
             <a
               href={result.resultUrl}
-              download={`sanal-kabin-${result.id || 'sonuc'}.png`}
+              target="_blank"
+              rel="noreferrer"
+              download={`sanal-kabin-ai-${Date.now()}.png`}
               className="secondary-btn"
               style={{ textDecoration: 'none' }}
             >
@@ -407,55 +406,6 @@ export default function TryOnTab({
             </a>
           </div>
         </section>
-      )}
-
-      {/* Wardrobe Picker Bottom Sheet */}
-      {pickerOpen && (
-        <div className="sheet-backdrop" onClick={() => setPickerOpen(false)}>
-          <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-header">
-              <h3>Gardıroptan Kıyafet Seç</h3>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Kapat"
-                onClick={() => setPickerOpen(false)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            {wardrobeClothes.length === 0 ? (
-              <div className="empty-state">
-                <Shirt size={28} />
-                <h3>Gardırobun boş</h3>
-                <p>Önce Gardırop sekmesinden kıyafet ekleyebilirsin.</p>
-              </div>
-            ) : (
-              <div className="items-grid">
-                {wardrobeClothes.map((item) => (
-                  <div key={item.id} className="item-card">
-                    <div className="item-thumb-wrap">
-                      <img src={item.imageUrl} alt={item.name} className="item-thumb" />
-                      <span className="item-category-tag">
-                        {CATEGORY_LABELS[item.category] || item.category}
-                      </span>
-                    </div>
-                    <div className="item-body">
-                      <p className="item-name">{item.name}</p>
-                      <button
-                        type="button"
-                        className="try-item-btn"
-                        onClick={() => handlePickWardrobeItem(item)}
-                      >
-                        Seç
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
       )}
     </>
   );

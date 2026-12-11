@@ -111,7 +111,7 @@ export default function WardrobeTab({ items, loading, onRefresh, onTryClothing }
           <Shirt size={32} />
           <h3>Kıyafet Bulunamadı</h3>
           <p>
-            Gardırobuna kıyafet ekleyerek 3D Manken üzerinde tek dokunuşla deneyebilirsin.
+            Gardırobuna kıyafet ekleyerek AI Dene veya 3D Manken üzerinde tek dokunuşla deneyebilirsin.
           </p>
         </div>
       ) : (
@@ -132,7 +132,7 @@ export default function WardrobeTab({ items, loading, onRefresh, onTryClothing }
                     className="try-item-btn"
                     onClick={() => onTryClothing(item)}
                   >
-                    3D&apos;de Giydir
+                    AI&apos;da Dene
                   </button>
                   <button
                     type="button"
