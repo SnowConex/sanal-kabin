@@ -105,7 +105,7 @@ function centerCropImage(imageUrl, cropRatio = 0.65) {
 
 // Build 3 aligned procedural overlay garment groups for normalized T-pose model.glb (1.72m, feet y=0)
 function buildOverlayGarments(scene) {
-  // 1. Shirt (Tişört / Gömlek): torso (y=1.00..1.42) with chest Z-clearance + slim capped sleeves
+  // 1. Shirt (Tişört / Gömlek): CylinderGeometry with thetaStart=Math.PI (seam in back, seamless chest)
   const shirtMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.68,
@@ -114,35 +114,28 @@ function buildOverlayGarments(scene) {
   });
   const shirtGroup = new THREE.Group();
   const shirtTorso = new THREE.Mesh(
-    createLathe([
-      [0.140, 1.00],
-      [0.142, 1.12],
-      [0.155, 1.24],
-      [0.162, 1.32],
-      [0.155, 1.39],
-      [0.082, 1.42],
-    ]),
+    new THREE.CylinderGeometry(0.172, 0.156, 0.42, 36, 1, false, Math.PI),
     shirtMat
   );
-  shirtTorso.scale.set(1, 1, 0.88);
-  shirtTorso.position.set(0, 0, 0.015);
+  shirtTorso.scale.set(1, 1, 0.98);
+  shirtTorso.position.set(0, 1.21, 0.004);
   shirtTorso.castShadow = true;
   shirtGroup.add(shirtTorso);
 
   [-1, 1].forEach((side) => {
     const sleeve = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.064, 0.056, 0.20, 24, 1, false),
+      new THREE.CylinderGeometry(0.076, 0.068, 0.20, 24, 1, false),
       shirtMat
     );
     sleeve.rotation.z = Math.PI / 2;
-    sleeve.position.set(side * 0.22, 1.355, -0.005);
+    sleeve.position.set(side * 0.22, 1.365, -0.012);
     sleeve.castShadow = true;
     shirtGroup.add(sleeve);
   });
   shirtGroup.visible = false;
   scene.add(shirtGroup);
 
-  // 2. Coat (Kaban / Mont): outer-coat with chest Z-clearance + slimmer full sleeves + collar
+  // 2. Coat (Kaban / Mont): CylinderGeometry with thetaStart=Math.PI + outer-coat sleeves + collar
   const coatMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.72,
@@ -151,34 +144,26 @@ function buildOverlayGarments(scene) {
   });
   const coatGroup = new THREE.Group();
   const coatTorso = new THREE.Mesh(
-    createLathe([
-      [0.205, 0.78],
-      [0.188, 0.92],
-      [0.172, 1.08],
-      [0.186, 1.24],
-      [0.190, 1.36],
-      [0.175, 1.42],
-      [0.098, 1.44],
-    ]),
+    new THREE.CylinderGeometry(0.184, 0.174, 0.66, 36, 1, false, Math.PI),
     coatMat
   );
-  coatTorso.scale.set(1, 1, 0.92);
-  coatTorso.position.set(0, 0, 0.018);
+  coatTorso.scale.set(1, 1, 1.0);
+  coatTorso.position.set(0, 1.11, 0.004);
   coatTorso.castShadow = true;
   coatGroup.add(coatTorso);
 
   const collar = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.018, 12, 28), coatMat);
   collar.rotation.x = Math.PI / 2;
-  collar.position.set(0, 1.442, 0.012);
+  collar.position.set(0, 1.442, 0.004);
   coatGroup.add(collar);
 
   [-1, 1].forEach((side) => {
     const sleeve = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.070, 0.054, 0.42, 24, 1, false),
+      new THREE.CylinderGeometry(0.080, 0.064, 0.42, 24, 1, false),
       coatMat
     );
     sleeve.rotation.z = Math.PI / 2;
-    sleeve.position.set(side * 0.33, 1.355, -0.005);
+    sleeve.position.set(side * 0.33, 1.365, -0.012);
     sleeve.castShadow = true;
     coatGroup.add(sleeve);
   });
@@ -203,7 +188,7 @@ function buildOverlayGarments(scene) {
     pantsMat
   );
   waistPelvis.scale.set(1, 1, 0.88);
-  waistPelvis.position.set(0, 0, 0.01);
+  waistPelvis.position.set(0, 0, 0.002);
   waistPelvis.castShadow = true;
   pantsGroup.add(waistPelvis);
 
@@ -258,6 +243,7 @@ export default function Mannequin3DTab({
   const [activeCategory, setActiveCategory] = useState('shirt');
   const [slots, setSlots] = useState(INITIAL_SLOTS);
   const [uvRepeat, setUvRepeat] = useState(1);
+  const [texRotation, setTexRotation] = useState(0);
   const [smartCrop, setSmartCrop] = useState(true);
 
   const [uploadingClothing, setUploadingClothing] = useState(false);
@@ -329,6 +315,8 @@ export default function Mannequin3DTab({
               texture.wrapS = THREE.RepeatWrapping;
               texture.wrapT = THREE.RepeatWrapping;
               texture.repeat.set(uvRepeat, uvRepeat);
+              texture.center.set(0.5, 0.5);
+              texture.rotation = (texRotation * Math.PI) / 180;
               customTextures.add(texture);
 
               targetMats.forEach((m, idx) => {
@@ -372,7 +360,7 @@ export default function Mannequin3DTab({
         return next;
       });
     },
-    [smartCrop, uvRepeat, syncVisibilityToScene]
+    [smartCrop, uvRepeat, texRotation, syncVisibilityToScene]
   );
 
   const loadGLBModel = useCallback(
@@ -579,7 +567,7 @@ export default function Mannequin3DTab({
     }
   }, [autoRotate]);
 
-  // Live update UV repeat when slider changes
+  // Live update UV repeat & rotation when controls change
   useEffect(() => {
     const { meshesByName, overlays, customTextures } = sceneRefs.current;
     const mats = [
@@ -590,10 +578,19 @@ export default function Mannequin3DTab({
     mats.forEach((mat) => {
       if (mat.map && customTextures.has(mat.map)) {
         mat.map.repeat.set(uvRepeat, uvRepeat);
+        mat.map.center.set(0.5, 0.5);
+        mat.map.rotation = (texRotation * Math.PI) / 180;
         mat.map.needsUpdate = true;
       }
     });
-  }, [uvRepeat]);
+  }, [uvRepeat, texRotation]);
+
+  // Ensure visibility & base under-layer material always stay synced after React commits `slots`
+  useEffect(() => {
+    if (!loadingModel) {
+      syncVisibilityToScene(slots);
+    }
+  }, [slots, loadingModel, syncVisibilityToScene]);
 
   // Apply pending item from Gardırop tab
   useEffect(() => {
@@ -985,6 +982,14 @@ export default function Mannequin3DTab({
 
         {/* Utility Helpers */}
         <div className="quick-sample-row">
+          <button
+            type="button"
+            className="chip-btn"
+            onClick={() => setTexRotation((deg) => (deg + 90) % 360)}
+          >
+            <RotateCw size={14} />
+            90° Döndür ({texRotation}°)
+          </button>
           <button
             type="button"
             className={`chip-btn ${smartCrop ? 'active' : ''}`}
